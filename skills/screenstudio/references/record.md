@@ -7,9 +7,23 @@ Deliver a saved Screen Studio project whose footage is easy to edit: deliberate 
 1. `screenstudio_status`. If not connected, `screenstudio_launch` (the person may need to quit Screen Studio first).
 2. Decide the audience, destination and the one outcome the video shows. Default to a short silent walkthrough of one window, no microphone or camera.
 3. Write 3–6 beats: starting state → action → visible result, ending on the finished state. Use realistic demo data, never lorem ipsum or private records.
-4. `screenstudio_sources`; pick the exact window by app, title and ID. Size the window to about 1440×900 points (using `screenstudio_window` `resize` or launching browsers with `--window-size=1440,900`) so zooms stay sharp and text is legible. Close notifications, unrelated tabs and anything private.
+4. `screenstudio_sources`; pick the exact window by app, title and ID. If the frame needs work, use about 1440×900 points when the display has room. Use a dedicated demo window with only the tabs and data that belong in the take.
 5. Recording a website? Read [browser demos](browser-demos.md) (resource `screenstudio://browser-demos`): a clean app window in a fresh browser profile, scouting, rehearsing demo widgets and staying on the site.
 6. Rehearse every beat once without recording: screenshot, find coordinates, confirm each step produces the expected result. Rehearsal is where you think; the take should not contain your thinking.
+
+## Window framing and cleanup
+
+Read `screenstudio_window` with `action: "bounds"` before changing the demo window. Pass its PID and bounds to `screenstudio_window_set_frame` as `expected` and the requested rectangle as `frame`. The tool uses screen points and leaves focus alone. macOS may constrain the rectangle, so use the returned bounds when planning coordinates.
+
+On finish, pass the current `outputDirectory` from `screenstudio_record_state` as `expectedRecordingPath`. Set `restoreWindow` with the window ID, original frame, and observed PID and bounds from the framing call. A window that moved or resized since then is skipped. If the person wants the desktop cleared and does not need the editor right away, set `closeEditor: true`. This checks the saved project's editor and closes it only if it is open and clean. Inspect the cleanup receipts separately from the saved project result.
+
+Use `screenstudio_storage` to check free space on the MCP state volume and preview usage. `screenstudio_prune_previews` clears generated previews older than a day. Projects, recordings, exports, checkpoints and recovery data remain available. Check the recording or export destination separately when it is on another volume.
+
+## Passive capture
+
+Use an exact window source and omit native input if the target can update itself while the person works elsewhere. A visible, non-minimized window can be captured while another app has focus. Verify the saved footage for the target app and keep in mind that Screen Studio may show its own recording controls. Leave microphone, camera and system audio off unless requested.
+
+A walkthrough that sends native input uses the active desktop and needs the person's cursor and keyboard for the take. Use a dedicated demo window and keep it in front during input. Screen Studio's window capture does not isolate macOS input.
 
 ## Narrated videos
 

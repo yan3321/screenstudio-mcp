@@ -9,6 +9,9 @@ Every editor command and workflow in Screen Studio (tested against `4.1.0-5005`)
 | Record display, window, area, or external device (iOS) | `screenstudio_record_start` (displayId, windowId, externalDeviceId, area, hideDesktopIcons) |
 | Pause, resume, finish, restart, cancel, add marker | `screenstudio_record_control`; `screenstudio_desktop_perform` markers adds one per beat, `screenstudio_analyze` reads them back in source ms |
 | Bring window to front or resize window to exact points | `screenstudio_window` (focus, resize) |
+| Position a standard window without activating it, and restore its frame if it has stayed put | `screenstudio_window_set_frame`, `screenstudio_record_control` finish with `restoreWindow` |
+| Close the clean editor for a completed take | `screenstudio_record_control` finish with `closeEditor` |
+| Check MCP state disk space and remove expired previews | `screenstudio_storage`, `screenstudio_prune_previews` |
 | Recover or discard unfinished recordings | `screenstudio_record_recover` (list, recover, discard) |
 | Recording widget, speaker notes prompter | App UI only |
 

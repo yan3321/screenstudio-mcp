@@ -209,6 +209,22 @@ export interface DesktopPerformTiming extends Partial<DesktopKeyTiming> {
 }
 
 /** A failed action may still have injected part of the requested text. */
+export const windowFrame = z
+  .object({
+    x: z.number().min(-100000).max(100000),
+    y: z.number().min(-100000).max(100000),
+    width: z.number().positive().max(100000),
+    height: z.number().positive().max(100000),
+  })
+  .strict();
+
+export const expectedWindowFrame = z
+  .object({
+    pid: z.number().int().positive(),
+    bounds: windowFrame,
+  })
+  .strict();
+
 export class DesktopInputError extends Error {
   constructor(
     message: string,
@@ -429,6 +445,13 @@ export class Desktop {
   }
   bounds(windowId: number) {
     return this.run("bounds", windowId);
+  }
+  setFrame(
+    windowId: number,
+    frame: z.infer<typeof windowFrame>,
+    expect: z.infer<typeof expectedWindowFrame>,
+  ) {
+    return this.run("setFrame", windowId, [JSON.stringify({ frame, expect })]);
   }
   startSession(windowId: number, pace = 1) {
     return DesktopSession.open(windowId, pace, this.helperPath);

@@ -27,7 +27,7 @@ You direct every edit in your own words. Presets are optional starting points.
 npx screenstudio-mcp
 ```
 
-This installs the server and the `screenstudio` skill into Claude Code and Codex, then checks your Mac. Restart your agent and ask for a video.
+This installs the server and the `screenstudio` skill into Claude Code, Codex and agy when available, then checks your Mac. Restart your agent and ask for a video.
 
 Or install it as a plugin.
 
@@ -122,7 +122,7 @@ Supported: Screen Studio up to 4.1.0 (build 5005), the tested build, on macOS. R
 ## Commands
 
 ```bash
-npx screenstudio-mcp                  # install into Claude Code (and Codex if present), then check this Mac
+npx screenstudio-mcp                  # install into available clients, then check this Mac
 npx screenstudio-mcp doctor           # check Screen Studio, ffmpeg and permissions
 npx screenstudio-mcp@latest update    # move to the newest version
 npx screenstudio-mcp uninstall        # remove the server and skill
@@ -145,6 +145,14 @@ command = "npx"
 args = ["-y", "screenstudio-mcp", "serve"]
 tool_timeout_sec = 1800
 ```
+
+Antigravity CLI:
+
+```bash
+agy mcp add screenstudio npx -y screenstudio-mcp serve
+```
+
+Use `npx screenstudio-mcp install --target agy` to also install the skill. Start a fresh session after installing.
 
 | Variable | What it does |
 |---|---|

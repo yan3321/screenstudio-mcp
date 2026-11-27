@@ -224,6 +224,8 @@ test("tools that discard work or go online say so", async (t) => {
   try {
     const { tools } = await client.listTools();
     const hints = (name) => tools.find((t) => t.name === name).annotations;
+    assert.equal(hints("screenstudio_storage").readOnlyHint, true);
+    assert.equal(hints("screenstudio_prune_previews").destructiveHint, true);
     assert.equal(hints("screenstudio_record_control").destructiveHint, true);
     assert.equal(hints("screenstudio_record_recover").destructiveHint, true);
     assert.equal(hints("screenstudio_project_manage").destructiveHint, true);

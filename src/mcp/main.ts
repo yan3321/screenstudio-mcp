@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Context } from "./context.js";
-import { pruneState } from "../studio/util.js";
+import { previewStorage } from "../studio/storage.js";
 import { packageFile } from "./resources.js";
 import * as resources from "./resources.js";
 import * as prompts from "./prompts.js";
@@ -36,9 +36,11 @@ const server = new McpServer(
 );
 
 const ctx = new Context();
-pruneState(ctx.studio.stateDir)
-  .then(() => Promise.allSettled([ctx.studio.deliverPending(), ctx.editor.recoverMutationReceipts()]))
-  .catch(() => {});
+void Promise.allSettled([
+  previewStorage(ctx.studio.stateDir, true),
+  ctx.studio.deliverPending(),
+  ctx.editor.recoverMutationReceipts(),
+]);
 for (const tools of [
   app,
   recording,

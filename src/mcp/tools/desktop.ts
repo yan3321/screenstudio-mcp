@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Context } from "../context.js";
 import { DESKTOP_INPUT, READ, WRITE, id, image, toolsOn } from "../tool.js";
-import { HOLD, TOKEN_TTL_MS, desktopAction } from "../../studio/desktop.js";
+import { HOLD, TOKEN_TTL_MS, desktopAction, windowFrame, expectedWindowFrame } from "../../studio/desktop.js";
 
 const holds = (["click", "type", "key", "scroll"] as const).map((k) => `${k} ${HOLD[k] / 1000}s`).join(", ");
 
@@ -62,6 +62,18 @@ export function register(server: McpServer, { studio, desktop }: Context) {
         minDurationMs: a.minDurationMs,
         signal: extra.signal,
       }),
+  );
+
+  tool(
+    "screenstudio_window_set_frame",
+    "Move or resize one visible window without focusing it. Use screenstudio_window bounds for expected PID and bounds. To restore the original frame, use the observed bounds returned by this tool as expected. A changed or missing window is left alone. Returns the actual frame and whether macOS applied the exact requested frame.",
+    {
+      windowId: id,
+      frame: windowFrame,
+      expected: expectedWindowFrame,
+    },
+    WRITE,
+    (a) => desktop.setFrame(a.windowId, a.frame, a.expected),
   );
 
   tool(

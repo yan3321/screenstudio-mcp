@@ -273,6 +273,7 @@ struct TargetWindow {
   let pid: Int32
   let bounds: CGRect
   let title: String
+  let layer: Int
   let app: AXUIElement
 
   static func resolve(windowId id: UInt32) throws -> TargetWindow {
@@ -294,7 +295,8 @@ struct TargetWindow {
       )
     }
     return TargetWindow(
-      id: id, pid: pid, bounds: bounds, title: title, app: AXUIElementCreateApplication(pid))
+      id: id, pid: pid, bounds: bounds, title: title,
+      layer: window[kCGWindowLayer as String] as? Int ?? -1, app: AXUIElementCreateApplication(pid))
   }
 
   func focusedDetails() -> [String: Any] {
@@ -397,6 +399,56 @@ struct TargetWindow {
     AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &now)
     guard let now = now, CFGetTypeID(now) == AXUIElementGetTypeID() else { return false }
     return matches(now as! AXUIElement)
+  }
+
+  func setFrame(_ frame: CGRect) throws -> [String: Any] {
+    try requireTrust()
+    guard layer == 0 else { throw DesktopError("Only standard on-screen windows can be framed") }
+    var raw: CFTypeRef?
+    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+    let candidates = (raw as? [AXUIElement] ?? []).filter { window in
+      guard matches(window) else { return false }
+      var subrole: CFTypeRef?
+      AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole)
+      guard subrole as? String == kAXStandardWindowSubrole else { return false }
+      var axTitle: CFTypeRef?
+      AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &axTitle)
+      let reportedTitle = axTitle as? String ?? ""
+      return title.isEmpty || reportedTitle.isEmpty || title == reportedTitle
+    }
+    guard candidates.count == 1, let window = candidates.first else {
+      throw DesktopError("Cannot uniquely match the target window for framing")
+    }
+    var position = frame.origin
+    var size = frame.size
+    let attributes: [(String, AXValue?)] = [
+      (kAXSizeAttribute, size == bounds.size ? nil : AXValueCreate(.cgSize, &size)),
+      (kAXPositionAttribute, position == bounds.origin ? nil : AXValueCreate(.cgPoint, &position)),
+    ]
+    for (attribute, value) in attributes where value != nil {
+      var settable = DarwinBoolean(false)
+      guard AXUIElementIsAttributeSettable(window, attribute as CFString, &settable) == .success,
+        settable.boolValue
+      else { throw DesktopError("The target window does not support changing " + attribute) }
+    }
+    let current = try TargetWindow.resolve(windowId: id)
+    guard current.pid == pid, current.bounds == bounds, matches(window) else {
+      throw DesktopError("The target window changed before framing. Read its bounds again")
+    }
+    var errors: [String] = []
+    for (attribute, value) in attributes {
+      if let value, AXUIElementSetAttributeValue(window, attribute as CFString, value) != .success {
+        errors.append(attribute)
+        break
+      }
+    }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+    let observed = try TargetWindow.resolve(windowId: id)
+    guard observed.pid == pid else { throw DesktopError("The target window changed during framing") }
+    var result = observed.boundsResult()
+    result["exact"] = observed.bounds == frame
+    result["failedAttributes"] = errors
+    return result
   }
 
   func focus() throws -> [String: Any] {
@@ -747,6 +799,21 @@ func executeWindowAction(_ action: String, _ params: [String: Any]) throws -> [S
   }
   if action == "inspect" { return target.inspectResult() }
   if action == "bounds" { return target.boundsResult() }
+  if action == "setFrame" {
+    guard params["expect"] is [String: Any],
+      let frame = params["frame"] as? [String: Double],
+      let x = frame["x"], let y = frame["y"], let width = frame["width"], let height = frame["height"],
+      [x, y, width, height].allSatisfy({ $0.isFinite && abs($0) <= 100000 }),
+      width > 0, height > 0
+    else { throw DesktopError("Expected observed bounds and a valid frame in screen points") }
+    // Keep at least part of the requested title bar reachable on an attached display.
+    let title = CGRect(x: x, y: y, width: width, height: min(height, 24))
+    var count: UInt32 = 0
+    guard CGGetDisplaysWithRect(title, 0, nil, &count) == .success, count > 0 else {
+      throw DesktopError("The requested frame puts the title bar off screen")
+    }
+    return try target.setFrame(CGRect(x: x, y: y, width: width, height: height))
+  }
   if action == "focus" { return try target.focus() }
 
   let pace = (params["pace"] as? Double) ?? defaultPace
@@ -1098,6 +1165,13 @@ func cliParams() -> [String: Any] {
   switch action {
   case "inspect", "bounds", "focus":
     break
+  case "setFrame":
+    guard args.count == 4,
+      let request = try? JSONSerialization.jsonObject(with: Data(args[3].utf8)) as? [String: Any],
+      let expect = request["expect"], let frame = request["frame"]
+    else { fail("Expected a frame and observed window bounds") }
+    params["expect"] = expect
+    params["frame"] = frame
   case "move":
     guard args.count >= 5, let x = Double(args[3]), let y = Double(args[4]) else {
       fail("Coordinates must be inside the target window")

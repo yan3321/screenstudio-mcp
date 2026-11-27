@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The screenstudio-mcp command: one command installs the MCP server and its
-// skill into Claude Code and Codex; `serve` (or a non-interactive start, the
+// skill into Claude Code, Codex and agy; `serve` (or a non-interactive start, the
 // way an MCP client launches it) runs the server over stdio.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -54,10 +54,11 @@ async function has(bin: string, versionArgs = ["--version"]) {
 
 function targets() {
   const t = option("target") ?? "all";
-  if (!["all", "claude", "codex"].includes(t))
-    throw new Error(`--target must be claude, codex or all, not ${t}`);
+  if (!["all", "claude", "codex", "agy"].includes(t))
+    throw new Error(`--target must be claude, codex, agy or all, not ${t}`);
   return {
-    claude: t !== "codex",
+    claude: t === "claude" || t === "all",
+    agy: t === "agy" || (t === "all" && !customHomes),
     codex: t === "codex" || (t === "all" && (existsSync(codexHome) || customHomes)),
   };
 }
@@ -150,6 +151,36 @@ async function uninstallCodex() {
   if (!existsSync(file)) return;
   await writeFile(file, `${withoutTable(await readFile(file, "utf8"))}\n`);
   ok("Codex: MCP server removed");
+}
+
+// ---------- Antigravity CLI ----------
+
+const agySkills = join(homedir(), ".gemini", "skills");
+
+async function installAgy(required: boolean) {
+  if (!(await has("agy", ["help"]))) {
+    if (required) throw new Error("The agy command is not on PATH.");
+    return;
+  }
+  await run("agy", ["mcp", "add", NAME, "--", server.command, ...server.args], { timeout: 30000 });
+  await addSkills(agySkills, "agy");
+  await dropSkills(agySkills, LEGACY_SKILLS, "agy", "replaced by the screenstudio skill");
+  ok(`agy: MCP server "${NAME}" configured`);
+}
+
+async function uninstallAgy() {
+  await dropSkills(agySkills, await allSkills(), "agy");
+  if (!(await has("agy", ["help"]))) {
+    warn("agy: command unavailable, so the MCP registration could not be checked");
+    return;
+  }
+  try {
+    await run("agy", ["mcp", "remove", NAME], { timeout: 30000 });
+    ok(`agy: MCP server "${NAME}" removed`);
+  } catch (error) {
+    const stderr = (error as { stderr?: string }).stderr?.trim();
+    if (stderr !== `Error: MCP server "${NAME}" not found`) throw error;
+  }
 }
 
 // ---------- doctor ----------
@@ -257,14 +288,14 @@ function help() {
   console.log(`Screen Studio MCP ${pkg.version}: record and edit Screen Studio videos from your AI agent
 
 Usage:
-  npx screenstudio-mcp              install into Claude Code and Codex, then check this Mac
+  npx screenstudio-mcp              install into Claude Code, Codex and agy, then check this Mac
   npx screenstudio-mcp doctor       check Screen Studio, ffmpeg, permissions
   npx screenstudio-mcp update       reinstall the latest skill and server
   npx screenstudio-mcp uninstall    remove the server and skill
   npx screenstudio-mcp serve        run the MCP server over stdio (what clients launch)
 
 Options:
-  --target claude|codex|all   where to install (default: all that are present)
+  --target claude|codex|agy|all   where to install (default: all that are present)
   --local                     register this checkout instead of the npm package
   --force                     replace a skill folder with the same name
   --claude-home <dir>         Claude Code folder (default: $CLAUDE_CONFIG_DIR or ~/.claude)
@@ -278,10 +309,11 @@ async function install() {
   const t = targets();
   if (t.claude) await installClaude();
   if (t.codex) await installCodex();
+  if (t.agy) await installAgy(option("target") === "agy");
   console.log("");
   await doctor();
   console.log(
-    `\nRestart Claude Code or Codex, then ask: "Record a 30-second demo of <your app> in Screen Studio" or "Edit my latest Screen Studio recording".`,
+    `\nStart a fresh client session, then ask: "Record a 30-second demo of <your app> in Screen Studio" or "Edit my latest Screen Studio recording".`,
   );
 }
 
@@ -297,6 +329,7 @@ else {
       const t = targets();
       if (t.claude) await uninstallClaude();
       if (t.codex) await uninstallCodex();
+      if (t.agy) await uninstallAgy();
     } else {
       help();
       process.exitCode = 1;

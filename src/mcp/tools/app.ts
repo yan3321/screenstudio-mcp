@@ -1,3 +1,4 @@
+import { previewStorage } from "../../studio/storage.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Context } from "../context.js";
@@ -83,6 +84,22 @@ export function findPresetPath(listing: unknown, key: string): string | undefine
 
 export function register(server: McpServer, { studio, editor }: Context) {
   const tool = toolsOn(server);
+
+  tool(
+    "screenstudio_storage",
+    "Report free bytes on the MCP state volume, top-level state file bytes, and generated preview bytes older than one day. Works with Screen Studio closed.",
+    {},
+    READ,
+    () => previewStorage(studio.stateDir),
+  );
+
+  tool(
+    "screenstudio_prune_previews",
+    "Remove MCP-generated previews older than one day. Eligibility and removal counts are reported separately. File byte totals are logical sizes before pruning and freeBytes is measured afterward.",
+    {},
+    DESTRUCTIVE,
+    () => previewStorage(studio.stateDir, true),
+  );
 
   tool(
     "screenstudio_status",

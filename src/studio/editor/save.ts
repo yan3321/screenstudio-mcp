@@ -86,16 +86,25 @@ const __ssSave = async (c, data, generation, barrier, saveId, deadlineMs = 45000
 // barrier is held until then, and a project edited by hand in the meantime is left open.
 const CLOSE_AFTER_REPLY = `
       const closingGeneration = project.editGeneration;
+      const closingContents = canonical(project.serialize());
       setTimeout(() => {
         try {
-          if (__ss.get(path) === c && c.project === project && project.editGeneration === closingGeneration) {
-            w.onbeforeunload = null;
+          if (__ss.busy()[path] === barrier && __ss.get(path) === c && c.project === project &&
+              c.view?.targetWindow === w && (discardAuthorized || !project.isDirty) &&
+              project.editGeneration === closingGeneration && canonical(project.serialize()) === closingContents) {
+            if (discardAuthorized) {
+              project.markAsJustSaved(closingGeneration);
+              w.onbeforeunload = null;
+            }
             w.close();
           }
+        } catch {
+          // Leave the editor open when its contents can no longer be verified.
         } finally {
           if (__ss.busy()[path] === barrier) delete __ss.busy()[path];
         }
-      }, 100);`;
+      }, 100);
+      closing = true;`;
 
 export function closeSavedScript(path: string, saveId: string) {
   return `
@@ -124,7 +133,7 @@ export function closeSavedScript(path: string, saveId: string) {
         throw new Error('Another operation started on the project; the editor was left open.');
       barrier.kind = 'edit';
       __ss.busy()[path] = barrier;
-      closing = true;
+      const discardAuthorized = false;
       ${CLOSE_AFTER_REPLY}
       return { saved: true };
     } finally {
@@ -143,9 +152,9 @@ export function closeWithoutSaveScript(path: string, expectedSha256?: string) {
     __ss.busy()[path] = barrier;
     let closing = false;
     try {
+      ${CANONICAL}
       const expectedSha256 = ${JSON.stringify(expectedSha256) ?? "undefined"};
       if (expectedSha256) {
-        ${CANONICAL}
         const before = canonical(project.serialize());
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(before));
         const actual = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
@@ -157,8 +166,7 @@ export function closeWithoutSaveScript(path: string, expectedSha256?: string) {
       }
       const w = c.view?.targetWindow;
       if (!w) throw new Error('The editor window is unavailable; it was not closed.');
-      if (expectedSha256) project.markAsJustSaved(generation);
-      closing = true;
+      const discardAuthorized = Boolean(expectedSha256);
       ${CLOSE_AFTER_REPLY}
       return true;
     } finally { if (!closing && __ss.busy()[path] === barrier) delete __ss.busy()[path]; }

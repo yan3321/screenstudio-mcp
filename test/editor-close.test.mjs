@@ -7,8 +7,12 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 test("closing an editor replies before the window closes and holds the barrier until then", async () => {
   const path = "/fixture.screenstudio";
   const closed = [];
-  const targetWindow = { onbeforeunload: () => "stay", close: () => closed.push("closed") };
-  const context = { project: { editGeneration: 1, isDirty: false }, view: { targetWindow } };
+  const beforeUnload = () => "stay";
+  const targetWindow = { onbeforeunload: beforeUnload, close: () => closed.push("closed") };
+  const context = {
+    project: { editGeneration: 1, isDirty: false, serialize: () => ({ json: {} }) },
+    view: { targetWindow },
+  };
   const busy = {};
   const ss = { edit: () => context, get: () => context, busy: () => busy };
   const timers = [];
@@ -21,7 +25,7 @@ test("closing an editor replies before the window closes and holds the barrier u
   assert.equal(timers.length, 1);
   timers[0]();
   assert.deepEqual(closed, ["closed"]);
-  assert.equal(targetWindow.onbeforeunload, null);
+  assert.equal(targetWindow.onbeforeunload, beforeUnload);
   assert.equal(busy[path], undefined);
 });
 
@@ -66,7 +70,7 @@ test("a saved close holds the barrier again until the window closes", async () =
 
 test("an editor changed by hand after the reply is left open", async () => {
   const path = "/fixture.screenstudio";
-  const project = { editGeneration: 1, isDirty: false };
+  const project = { editGeneration: 1, isDirty: false, serialize: () => ({ json: {} }) };
   const context = { project, view: { targetWindow: { close: () => assert.fail("must not close") } } };
   const busy = {};
   const ss = { edit: () => context, get: () => context, busy: () => busy };
@@ -74,5 +78,40 @@ test("an editor changed by hand after the reply is left open", async () => {
   await new AsyncFunction("__ss", "setTimeout", closeWithoutSaveScript(path))(ss, (fn) => timers.push(fn));
   project.editGeneration = 2;
   timers[0]();
+  assert.equal(busy[path], undefined);
+});
+
+test("a delayed close leaves a manually dirtied project open even when its generation is unchanged", async () => {
+  const path = "/fixture.screenstudio";
+  const project = { editGeneration: 1, isDirty: false, serialize: () => ({ json: {} }) };
+  const beforeUnload = () => "stay";
+  const targetWindow = { onbeforeunload: beforeUnload, close: () => assert.fail("must not close") };
+  const context = { project, view: { targetWindow } };
+  const busy = {};
+  const ss = { edit: () => context, get: () => context, busy: () => busy };
+  const timers = [];
+  await new AsyncFunction("__ss", "setTimeout", closeWithoutSaveScript(path))(ss, (fn) => timers.push(fn));
+  project.isDirty = true;
+  timers[0]();
+  assert.equal(targetWindow.onbeforeunload, beforeUnload);
+  assert.equal(busy[path], undefined);
+});
+
+test("a failed close snapshot releases the write barrier", async () => {
+  const path = "/fixture.screenstudio";
+  const project = {
+    editGeneration: 1,
+    isDirty: false,
+    serialize() {
+      throw new Error("could not serialize");
+    },
+  };
+  const context = { project, view: { targetWindow: { close: () => assert.fail("must not close") } } };
+  const busy = {};
+  const ss = { edit: () => context, get: () => context, busy: () => busy };
+  await assert.rejects(
+    new AsyncFunction("__ss", "setTimeout", closeWithoutSaveScript(path))(ss, () => assert.fail("no timer")),
+    /could not serialize/,
+  );
   assert.equal(busy[path], undefined);
 });

@@ -1,9 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { expectedWindowFrame, windowFrame } from "../../studio/desktop.js";
 import type { Context } from "../context.js";
 import { DESTRUCTIVE, READ, WRITE, id, path, toolsOn } from "../tool.js";
 
-export function register(server: McpServer, { studio, desktop }: Context) {
+export function register(server: McpServer, { studio, desktop, editor }: Context) {
   const tool = toolsOn(server);
 
   tool(
@@ -63,13 +64,42 @@ export function register(server: McpServer, { studio, desktop }: Context) {
 
   tool(
     "screenstudio_record_control",
-    "Pause, resume, add a marker, restart (discard and record again), cancel (discard), or finish and return the saved project. Idle time between beats is cut later by the edit plan, so pausing for short thinking is unnecessary.",
+    "Pause, resume, add a marker, restart (discard and record again), cancel (discard), or finish and return the saved project. Optional finish cleanup closes the clean resulting editor or restores guarded window geometry. Idle time between beats is cut later by the edit plan, so pausing for short thinking is unnecessary.",
     {
       action: z.enum(["pause", "resume", "addMarker", "finish", "restart", "cancel"]),
       expectedRecordingPath: path.optional(),
+      closeEditor: z.boolean().default(false),
+      restoreWindow: z
+        .object({ windowId: id, frame: windowFrame, expected: expectedWindowFrame })
+        .strict()
+        .optional()
+        .describe(
+          "Original frame and the last observed frame from window_set_frame. Skips a window that has since changed.",
+        ),
     },
     DESTRUCTIVE,
-    (a) => studio.recordingAction(a.action, a.expectedRecordingPath),
+    async (a) => {
+      if ((a.closeEditor || a.restoreWindow) && (a.action !== "finish" || !a.expectedRecordingPath))
+        throw new Error("Finish cleanup requires the exact expectedRecordingPath from record_state.");
+      const result = await studio.recordingAction(a.action, a.expectedRecordingPath);
+      if (!a.closeEditor && !a.restoreWindow) return result;
+
+      const cleanup = async (perform: () => Promise<unknown>) => {
+        try {
+          return { result: await perform() };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
+      };
+      const window = a.restoreWindow;
+      const windowCleanup = window
+        ? await cleanup(() => desktop.setFrame(window.windowId, window.frame, window.expected))
+        : undefined;
+      const editorCleanup = a.closeEditor
+        ? await cleanup(() => editor.close(result.projectPath, { save: false }))
+        : undefined;
+      return { ...result, windowCleanup, editorCleanup };
+    },
   );
 
   tool(
