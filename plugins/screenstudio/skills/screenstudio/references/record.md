@@ -4,7 +4,7 @@ Deliver a saved Screen Studio project whose footage is easy to edit: deliberate 
 
 ## Prepare
 
-1. `screenstudio_status`. If not connected, `screenstudio_launch` (the person may need to quit Screen Studio first).
+1. `screenstudio_status` with `detail: "connection"`. If not connected, `screenstudio_launch` (the person may need to quit Screen Studio first).
 2. Decide the audience, destination and the one outcome the video shows. Default to a short silent walkthrough of one window, no microphone or camera.
 3. Write 3–6 beats: starting state → action → visible result, ending on the finished state. Use realistic demo data, never lorem ipsum or private records.
 4. `screenstudio_sources`; pick the exact window by app, title and ID. If the frame needs work, use about 1440×900 points when the display has room. Use a dedicated demo window with only the tabs and data that belong in the take.

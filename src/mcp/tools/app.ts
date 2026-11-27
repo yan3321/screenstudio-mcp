@@ -103,25 +103,27 @@ export function register(server: McpServer, { studio, editor }: Context) {
 
   tool(
     "screenstudio_status",
-    "Start here. Connection, app version (and whether it is the tested build), open editor windows, recording state, ffmpeg / edge-tts / input helper and the Accessibility and Screen Recording permissions, supported features, the named recipes and the saved brand kits. Works when the app is closed.",
-    {},
+    "Check the connection, tested build, open editors and recording state. Use detail: connection for a quick check. The default full response also lists diagnostics, settings, recipes and brands.",
+    { detail: z.enum(["connection", "full"]).default("full") },
     READ,
-    async () => {
-      const out: any = {
-        ...capabilities,
-        features,
-        knownSettings: Object.keys(configFields),
-        styles: STYLES,
-        looks: Object.keys(LOOKS),
-        aspects: Object.keys(ASPECTS),
-        music: MUSIC,
-        recipes: recipeList(),
-        brands: await listBrands(studio.stateDir).then(
-          (list) => list.map((b) => b.slug),
-          () => [],
-        ),
-        dependencies: await dependencies(),
-      };
+    async ({ detail }) => {
+      const out: any = { app: capabilities.app, testedVersion: APP_BUILD };
+      if (detail !== "connection")
+        Object.assign(out, {
+          ...capabilities,
+          features,
+          knownSettings: Object.keys(configFields),
+          styles: STYLES,
+          looks: Object.keys(LOOKS),
+          aspects: Object.keys(ASPECTS),
+          music: MUSIC,
+          recipes: recipeList(),
+          brands: await listBrands(studio.stateDir).then(
+            (list) => list.map((b) => b.slug),
+            () => [],
+          ),
+          dependencies: await dependencies(),
+        });
       try {
         out.version = await studio.requireVersion("read");
         out.tested = out.version === APP_BUILD;

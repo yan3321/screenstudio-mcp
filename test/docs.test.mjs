@@ -119,7 +119,7 @@ test("prompts paste the skill without its front matter, then the stage guides", 
     const text = async (name, args) =>
       (await client.getPrompt({ name, arguments: args })).messages[0].content.text;
     const demo = await text("screenstudio_demo", { goal: "sign up" });
-    const edit = await text("screenstudio_edit", { projectPath: "/tmp/Demo.screenstudio" });
+    const edit = await text("screenstudio_edit", { projectPath: "/tmp/Demo.screenstudio", detail: "full" });
     for (const prompt of [demo, edit]) {
       assert.ok(prompt.includes("# Screen Studio videos"));
       assert.ok(!prompt.includes("\nname: screenstudio\n"));
@@ -129,6 +129,16 @@ test("prompts paste the skill without its front matter, then the stage guides", 
       demo.includes("# Record a software walkthrough") && demo.includes("# Deliver the finished video"),
     );
     assert.ok(!edit.includes("# Record a software walkthrough"));
+    const quick = await text("screenstudio_demo", { goal: "sign up", detail: "quick" });
+    assert.ok(quick.includes("expectedRecordingPath"));
+    const projectPath = "/tmp/Requested.screenstudio";
+    const quickEdit = await text("screenstudio_edit", { projectPath, detail: "quick" });
+    assert.ok(quickEdit.includes(`with projectPath set to ${projectPath}`));
+    assert.ok(quickEdit.includes("screenstudio_editor_receipt"));
+    const { prompts } = await client.listPrompts();
+    for (const prompt of prompts)
+      assert.equal(prompt.arguments.find((arg) => arg.name === "detail").required, false);
+    assert.ok(quick.length < demo.length / 5);
   } finally {
     await client.close();
   }

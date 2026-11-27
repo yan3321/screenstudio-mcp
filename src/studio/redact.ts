@@ -1093,7 +1093,7 @@ export function scanNotes(input: {
   skipped: (Span & { maskId?: string; reason?: "highlight" | "disabled" })[];
   /** true or "applied": all ops landed; "partial": some did; false or "none": nothing was changed. */
   applied: boolean | "applied" | "partial" | "none";
-  /** With a partial apply: how many ops landed and the checkpoint to undo them. */
+  /** With a partial apply: how many ops landed and the attempted batch checkpoint. */
   landed?: number;
   checkpointId?: string;
   capped: boolean;
@@ -1152,9 +1152,9 @@ export function scanNotes(input: {
   const status = input.applied === true ? "applied" : input.applied === false ? "none" : input.applied;
   notes.push(
     status === "applied"
-      ? "Masks were added in the open editor; Cmd+Z or screenstudio_editor_restore with the checkpoint undoes them."
+      ? "Masks were added in the open editor. Inspect live state before making further changes."
       : status === "partial"
-        ? `Stopped partway: ${input.landed !== undefined ? `the first ${plural(input.landed, "op")} landed` : "some ops landed"} in the open editor and nothing was saved. Undo them with screenstudio_editor_restore${input.checkpointId ? ` and checkpoint ${input.checkpointId}` : ""} before running again, or the same masks would be added twice.`
+        ? `Stopped partway: ${input.landed !== undefined ? `the first ${plural(input.landed, "op")} landed` : "some ops landed"} in the open editor and nothing was saved. Inspect the live masks before retrying so existing masks are not added twice.`
         : "Nothing was changed. Pass ops to screenstudio_editor_apply, or run again with apply: true.",
   );
   return notes;

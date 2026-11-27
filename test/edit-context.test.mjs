@@ -42,5 +42,21 @@ test("edit context reads the current window once, without opening or copying it"
   assert.equal(context.editGeneration, 7);
   assert.equal(context.needsTranscript, true);
   assert.deepEqual(context.config, raw.config);
+  calls.length = 0;
+  const compact = JSON.parse(
+    (await tool.handler({ settings: ["camera.hide", "camera.missing", "constructor"] })).content[0].text,
+  );
+  assert.deepEqual(calls, [
+    ["current", undefined],
+    ["raw", "/open"],
+  ]);
+  assert.equal(compact.editGeneration, 7);
+  assert.equal(compact.config, undefined);
+  assert.equal(compact.scenes, undefined);
+  assert.deepEqual(compact.settings, [
+    { key: "camera.hide", found: true, value: false },
+    { key: "camera.missing", found: false },
+    { key: "constructor", found: false },
+  ]);
   assert.equal(registered.get("screenstudio_editor_apply").schema.inputSchema.show.def.defaultValue, false);
 });

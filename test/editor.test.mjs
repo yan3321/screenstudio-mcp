@@ -2,6 +2,8 @@
 // of Screen Studio's editor model so failures and rollbacks can be exercised.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { canonicalProjectJSON, editProjectValue } from "../dist/studio/editor/revision.js";
 import { configPartial, prepareOps } from "../dist/studio/editor/ops.js";
 import { PRELUDE, applyScript, clipFields } from "../dist/studio/editor/page.js";
 import { Editor } from "../dist/studio/editor/editor.js";
@@ -17,7 +19,7 @@ test("the current project is the focused editor, or the only editor", async () =
   e.list = async () => [{ projectPath: "/only", focused: false }];
   assert.equal(await e.current(), "/only");
   e.list = async () => [{ projectPath: "/a" }, { projectPath: "/b" }];
-  await assert.rejects(e.current(), /Choose/);
+  await assert.rejects(e.current(), /screenstudio_editor_list.*projectPath/);
   e.list = async () => [];
   await assert.rejects(e.current(), /No project/);
 });
@@ -481,4 +483,20 @@ test("live project lookups fail loudly in a running app and are null when it is 
     }),
   );
   await assert.rejects(broken.liveProject("/a"), /renderer went away/);
+});
+
+test("checkpoint apply refuses a same-generation content change before dispatch", async () => {
+  const old = { config: { cursor: { hide: false } } };
+  const edited = { config: { cursor: { hide: true } } };
+  const digest = createHash("sha256")
+    .update(canonicalProjectJSON(editProjectValue(old)))
+    .digest("hex");
+  const context = { project: { editGeneration: 4, serialize: () => edited } };
+  const ss = {
+    edit: () => context,
+    scene: () => assert.fail("must refuse before selecting or mutating the scene"),
+  };
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const script = applyScript("/fixture.screenstudio", "scene", [], undefined, 4, false, "checkpoint", digest);
+  await assert.rejects(new AsyncFunction("__ss", script)(ss), /Project content changed before apply/);
 });

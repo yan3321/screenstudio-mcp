@@ -1,6 +1,6 @@
 // Code that runs inside Screen Studio's renderer. It is sent as text, so it
 // stays plain JavaScript that only relies on the editor's own objects.
-import { GUARDED_SAVE } from "./save.js";
+import { CANONICAL, GUARDED_SAVE } from "./save.js";
 const j = JSON.stringify;
 
 // Finds every open editor through the app's React tree. All editor windows share
@@ -143,8 +143,9 @@ export const applyScript = (
   expectedGeneration?: number,
   synchronous = false,
   checkpointId?: string,
+  preDigest?: string,
 ) => {
-  const pause = synchronous ? "" : "await ";
+  const pause = show && !synchronous ? "await " : "";
   return `
       const c = __ss.edit(${j(path)});
       let generation = ${expectedGeneration ?? "c.project.editGeneration"};
@@ -153,6 +154,22 @@ export const applyScript = (
           throw new Error("The project changed while preparing or applying this edit. Read the current editor state and continue from the person's changes.");
       };
       unchanged();
+      ${
+        preDigest && !synchronous && !show
+          ? `
+        ${CANONICAL}
+        const checkpointHash = async (value) => {
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+          return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+        };
+        const captured = canonical(c.project.serialize());
+        if (await checkpointHash(captured) !== ${j(preDigest)} || __ss.edit(${j(path)}) !== c ||
+            canonical(c.project.serialize()) !== captured)
+          throw new Error('Project content changed before apply. Read the live editor again.');
+        unchanged();
+      `
+          : ""
+      }
       const sc = __ss.scene(c, ${j(sceneId)});
       const ops = ${j(prepared)};
       if (${!synchronous} && ops.some((o) => o.track === 'voiceOvers') && typeof sc.voiceOvers.replace !== 'function')
@@ -190,7 +207,7 @@ export const applyScript = (
         let back = null;
         try { back = col.add(base); } catch {}
         if (!back) back = col.add(rest);
-        if (!back) throw new Error(label + ' ' + id + ' was removed and could not be put back; restore the checkpoint.');
+        if (!back) throw new Error(label + ' ' + id + ' was removed and could not be put back. Inspect the live editor before another edit.');
         return back.id;
       };
       // Chop the timeline the way a person would: split at each boundary, delete the unwanted pieces.
@@ -398,6 +415,18 @@ export const applyScript = (
           out.push({ op: o.op, groups: Object.keys(o.partial) });
         }
         } catch (e) { failedAt = i; error = e?.message ?? String(e); break; }
+      }
+      ${
+        preDigest && checkpointId && !show && !synchronous
+          ? `
+      if (failedAt === undefined) {
+        try {
+          const post = canonical(c.project.serialize());
+          return { results: out, postDigest: await checkpointHash(post) };
+        } catch { /* Keep the apply result if a checkpoint cannot be fenced. */ }
+      }
+      `
+          : ""
       }
       } finally {
         if (__ss.busy()[${j(path)}] === barrier) delete __ss.busy()[${j(path)}];

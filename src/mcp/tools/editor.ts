@@ -8,7 +8,10 @@ import { RECIPE_NAMES } from "../../studio/recipes.js";
 import { DEFAULT_STYLE, STYLE_NAMES } from "../../studio/styles.js";
 import { recipeForCheck } from "./plan.js";
 import { validateConfigChange, validateKnownConfig } from "../../studio/project.js";
+import { selectSettings } from "../../studio/editor/editor.js";
 import { APP_BUILD } from "../../studio/compat.js";
+
+const settingKeys = z.array(z.string().min(1).max(160)).min(1).max(32).optional();
 
 const nativeFingerprint = z
   .object({
@@ -70,14 +73,18 @@ export function register(server: McpServer, ctx: Context) {
 
   tool(
     "screenstudio_edit_context",
-    "Start editing here: use the focused Screen Studio editor (or the only open editor), without opening or duplicating a project. Returns its live timeline, all settings and editGeneration, plus recording analysis with speech, pauses and actions. If needsTranscript is true and captions or speech cuts are requested, generate the transcript before planning. Pass analyze:false for a quick settings-only adjustment. Re-read after the person changes the edit; pass editGeneration as expectedGeneration to editor_apply.",
-    { projectPath: path.optional(), analyze: z.boolean().default(true) },
+    "Read the focused or only open editor. For a settings change, pass the exact dotted settings keys to return just those values and editGeneration. Otherwise returns the full timeline and config. Analysis defaults off for selected settings and on for the full response. Pass editGeneration as expectedGeneration to editor_apply.",
+    {
+      projectPath: path.optional(),
+      settings: settingKeys,
+      analyze: z.boolean().optional(),
+    },
     READ,
     async (a) => {
       const projectPath = await editor.current(a.projectPath);
       const [state, analysisOutcome] = await Promise.all([
         editor.raw(projectPath),
-        a.analyze
+        (a.analyze ?? !a.settings)
           ? ctx.analysisFor(projectPath).then(
               (analysis) => ({ ok: true as const, analysis }),
               (e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }),
@@ -85,9 +92,13 @@ export function register(server: McpServer, ctx: Context) {
           : Promise.resolve(undefined),
       ]);
       const analysis = analysisOutcome?.ok ? analysisOutcome.analysis : undefined;
+      const { config, scenes, ...metadata } = state;
+      const selection = a.settings ? selectSettings(config, a.settings) : undefined;
       return {
-        ...state,
-        scenes: state.scenes.map((s: any) => ({ id: s.id, name: s.name, ...describeScene(s) })),
+        ...metadata,
+        ...(selection
+          ? { settings: selection }
+          : { config, scenes: scenes.map((s: any) => ({ id: s.id, name: s.name, ...describeScene(s) })) }),
         ...(analysis
           ? {
               needsTranscript: !!analysis.hasMicrophone && !analysis.speech?.length,
@@ -129,10 +140,13 @@ export function register(server: McpServer, ctx: Context) {
 
   tool(
     "screenstudio_editor_snapshot",
-    "Read one JSON-normalized native serialization with exact finite times, per-slice flags, app/schema versions and a versioned opaque SDK fingerprint. On the tested build V3 edit identity excludes the playback-position preference; the full snapshot retains it. Other readable builds use V2 content identity. Private phrase fields and exact matching string values are redacted; revision fingerprints are keyed in private local SDK integrity state. Redacted results expose no legacy unkeyed export hash. A same-capture legacy export fence is included for unredacted projects. Non-finite values are refused. No project edits, focus changes or saves. This observation is not a mutation receipt.",
-    { projectPath: path },
+    "Use detail: revision for the mutation fence and pending write. Optionally select dotted settings from the same capture. Full reads one JSON-normalized native serialization with exact finite times, per-slice flags, app/schema versions and a versioned opaque SDK fingerprint. On the tested build V3 edit identity excludes the playback-position preference; the full snapshot retains it. Other readable builds use V2 content identity. Private phrase fields and exact matching string values are redacted; revision fingerprints are keyed in private local SDK integrity state. Redacted results expose no legacy unkeyed export hash. A same-capture legacy export fence is included for unredacted projects. Non-finite values are refused. No project edits, focus changes or saves. This observation is not a mutation receipt.",
+    { projectPath: path, detail: z.enum(["revision", "full"]).default("full"), settings: settingKeys },
     READ,
-    (a) => editor.snapshot(a.projectPath),
+    (a) => {
+      if (a.settings && a.detail !== "revision") throw new Error("settings requires detail: revision.");
+      return editor.snapshot(a.projectPath, a.detail, a.settings);
+    },
   );
 
   tool(
@@ -165,7 +179,7 @@ export function register(server: McpServer, ctx: Context) {
 
   tool(
     "screenstudio_editor_apply",
-    "Edit the open project live in the editor window. Ops run in order, all times in source ms: setSlices (full ordered list of kept ranges with speed, optional per-clip volume, hideCursor, disableSmoothMouseMovement), addZoom (manual by default: target x/y 0-1 in the cropped frame is required and Screen Studio places it at the middle of the area the camera leaves free, so check the frame; follow:true only when the pointer itself is the subject, like a drag; to move between spots add back-to-back zooms, the next starting where the last ends, never re-aim one; presentation 'loupe' for the glass loupe with optional loupe radius/bevel/chromaticAberration/glassOptics), updateZoom, removeZoom, clearZooms, addLayout (camera layout for a stretch: camera-overlay, cutout-camera, split-screen, fullscreen-camera, screen-only, with options), addMask (sensitive-data blur or highlight, rects 0-1), updateItem/removeItem/clearTrack (layouts, masks, zooms; updateItem on a mask takes fields.rects 0-1 like addMask, or fields.bounds in capture points as editor_state shows them), config (any dotted setting from editor_state includeConfig, e.g. crop.rect01, captions.position01, defaultLayout.type, camera.background.edgeFalloff01, styles.background.systemName, device.frameKey). Timeline ops also include splitAt, cutRange (split both ends and delete the middle), removeSlice, mergeSlices, updateSlice (speed, volume up to 1, system/device audio, hideCursor, disableSmoothMouseMovement), resetCuts, restoreAutoZooms (Screen Studio's own click zooms), duplicateItem, setTrackDisabled, and clearTrack/removeItem for voiceOvers. With show:true every step plays out in the editor window wherever it is, without taking focus: the playhead jumps to each edit, the timeline is split and pieces deleted one by one, new zooms, layouts and masks drop in selected, and each setting changes with its sidebar panel open (stepMs per step, 350 by default; show:false is the default and applies instantly). Stops if the project changes during a paced batch, and reads back config values instead of claiming success for ignored settings. Returns a checkpoint, the new timeline and a pacing and visual-settings check. Cmd+Z in the app also works. Saves after each apply unless save:false. If an op fails, the result has partial:true, failedAt and error; the ops before it stay applied, nothing is saved, and screenstudio_editor_restore with the checkpointId undoes the batch.",
+    "Apply ordered ops to the specified open project. Use source ms; manual zoom targets and mask rects use 0–1 frame coordinates. show:true paces edits and stops on detected project changes. On partial:true use failedAt and error to reconcile the live state. On a lost response inspect state before replay. For a native save with unknown outcome, use screenstudio_editor_save_observation and its saveId. Only use screenstudio_editor_restore when checkpointRestorable is true.",
     {
       projectPath: path,
       sceneId: z.string().optional(),
@@ -203,7 +217,7 @@ export function register(server: McpServer, ctx: Context) {
       const partial = "partial" in applied;
       const notes = [
         partial
-          ? "Stopped partway: the ops before the failure are live in the editor and nothing was saved. Fix the failing op and apply the rest, or undo the batch with screenstudio_editor_restore and the checkpointId."
+          ? "Stopped partway without saving. Inspect the live editor before deciding which ops remain."
           : `Applied ${a.ops.length} op${a.ops.length > 1 ? "s" : ""}${"saved" in applied && applied.saved ? " and saved" : "; not saved"}.${"saveOutcome" in applied && applied.saveOutcome === "unknown" ? " The native save outcome is unknown; inspect its pending write before continuing." : "saveOutcome" in applied && applied.saveOutcome === "notSent" ? " This save was not dispatched; inspect the live editor before saving again." : ""}`,
       ];
       try {
@@ -241,7 +255,7 @@ export function register(server: McpServer, ctx: Context) {
 
   tool(
     "screenstudio_editor_restore",
-    "Put the editor back to the timeline and settings saved in an apply checkpoint.",
+    "Restore a checkpoint from a confirmed immediate apply only while the live edit content still matches that batch’s post-edit revision. Older, partial and paced checkpoints lack a verified revision and are refused.",
     { checkpointId: z.string().uuid() },
     WRITE,
     async (a) => editor.state(await editor.restore(a.checkpointId)),

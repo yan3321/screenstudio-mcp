@@ -12,7 +12,7 @@ export interface SaveOutcome {
   unsavedChanges?: boolean;
 }
 
-const CANONICAL = `
+export const CANONICAL = `
   const PROJECT_VIEW_DATA_KEYS = ${JSON.stringify(PROJECT_VIEW_DATA_KEYS)};
   const projectJSONValue = ${projectJSONValue.toString()};
   const editProjectValue = ${editProjectValue.toString()};

@@ -131,6 +131,7 @@ export function register(server: McpServer, ctx: Context) {
         brand: brand.name,
         changed: Object.keys(changes),
         checkpointId: applied.checkpointId,
+        checkpointRestorable: applied.checkpointRestorable,
         ...(partial ? { partial: true, error: applied.error } : {}),
         notes: [
           ...notes,
@@ -142,7 +143,9 @@ export function register(server: McpServer, ctx: Context) {
                   : "Brand settings are live, but their save was not confirmed. Inspect the save observation before continuing.",
               ]
             : []),
-          "Undo in the app (Cmd+Z), screenstudio_editor_history, or screenstudio_editor_restore with the checkpointId.",
+          applied.checkpointRestorable
+            ? "Use screenstudio_editor_restore with checkpointId while the live edit revision still matches."
+            : "Inspect the live editor before deciding whether to undo in the app.",
         ],
       };
     },

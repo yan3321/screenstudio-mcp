@@ -169,7 +169,7 @@ test("an existing blur grows to cover new findings; a highlight or disabled mask
   assert.equal(maskRects([{ x: 0.1 }], { widthPt: 1440, heightPt: 900 }), undefined);
 });
 
-test("a partial apply says what landed and how to undo it", () => {
+test("a partial apply says what landed and directs the caller to inspect live masks", () => {
   const notes = scanNotes({
     everyMs: 1000,
     frames: 3,
@@ -183,6 +183,6 @@ test("a partial apply says what landed and how to undo it", () => {
     checkpointId: "c-1",
     capped: false,
   });
-  assert.match(notes.at(-1), /the first 2 ops landed .* nothing was saved.*checkpoint c-1/);
+  assert.match(notes.at(-1), /the first 2 ops landed .* nothing was saved.*Inspect the live masks/);
   assert.ok(!notes.some((n) => /Nothing was changed/.test(n)));
 });

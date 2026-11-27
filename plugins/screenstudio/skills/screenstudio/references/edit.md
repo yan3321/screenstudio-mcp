@@ -10,7 +10,7 @@ Work in the person's current editor window by default. Create a copy only when t
 
 Apply directly by default (`show: false`): the result appears live immediately and uses the app's undo history. Use `show: true` when the person wants to watch or film each editing step, with `stepMs` 250–350. Group related operations into one apply. Never quit Screen Studio or rewrite project files to edit.
 
-Each apply saves unless `save: false`. Use undo or the returned checkpoint to recover an agent edit; restoring a checkpoint also replaces any later manual changes, so prefer a focused correction when the person has adjusted the project since. Undo, restore, narration and music need `screenstudio_editor_save` afterward.
+Each apply saves unless `save: false`. Use a verified checkpoint or the editor’s undo history to recover an agent edit. If the person has edited since, inspect the live state and make a focused correction. Undo, restore, narration and music need `screenstudio_editor_save` afterward.
 
 Check the returned save outcome. `saved:false` or `saveOutcome:unknown` stops the edit/export chain: keep its checkpoint, saveId and instanceId, then inspect `screenstudio_editor_save_observation`. Late completion is separate from the original receipt. Missing observations or a changed renderer nonce do not prove the write stopped. If live timeline inspection is unavailable, retain the operation evidence and inspect again; do not substitute saved disk state as the live result.
 
@@ -18,7 +18,7 @@ Closing with `save:false` closes only a clean editor. Discard dirty work only wh
 
 ## Workflow
 
-1. **Use the current window.** `screenstudio_edit_context` returns the focused editor, timeline, full config, editGeneration, and speech/action analysis in one call. Use `analyze: false` for a settings-only tweak. On an older installation without this tool, use status to select the focused editor, then read its state and analyze the same project. Call `screenstudio_status` for connection problems; open a project only when the requested one is not already open. Copy only when asked.
+1. **Use the current window.** `screenstudio_edit_context` returns the focused editor, timeline, full config, editGeneration, and speech/action analysis in one call. For a settings-only tweak, pass `settings` with the dotted keys you need. This returns those values and the current edit generation and skips footage analysis. On an older installation without this tool, use status to select the focused editor, then read its state and analyze the same project. Call `screenstudio_status` for connection problems; open a project only when the requested one is not already open. Copy only when asked.
 2. **Understand the footage.** Use the context's speech and actions. If `needsTranscript` is true and speech cuts or captions are requested, generate the transcript, then refresh the analysis. Read indexed transcript words only when correcting captions or choosing a word-level cut. Inspect 3–6 source frames together: opening, first action, payoff, ending. Name the beats and check where the camera and essential controls belong.
 3. **Decide what matters.** What is the one outcome this video shows? Which beats are setup, detours or mistakes? Use `drop` spans for detours, `keep` spans for results the planner might trim.
 4. **Plan.** `screenstudio_plan_edit` with the destination `aspect`, an optional starting `look`, `tightenPausesMs` for talking videos, and a style: `balanced` by default, `calm` for docs and tutorials, `snappy` for short social clips. Read its `pacing` and `currentPacing` reports. Adjust keep/drop/maxZooms and re-plan rather than hand-editing numbers. For a narrated video, plan with `speedUps: false` and the narration's `markerBeatsMs` or `keep` spans (step 9).
@@ -48,7 +48,9 @@ Read [pacing](pacing.md) (resource `screenstudio://pacing`) before changing anyt
 
 Reach the first useful edit with one context read, one source-frame batch, one plan and one apply. Skip recipes, catalogs, brand kits, narration references and alternate formats when they are irrelevant. Existing analysis is cached; re-read live settings and speech when they change. Never speed up speech or skip framing, pacing, caption and final rendered-frame checks to save time.
 
-A settings correction needs only a fresh context (`analyze: false`), one focused apply and the affected preview. Export once the framing is settled. Check the delivered opening, every cut and zoom, caption position, important button and ending; rerender only when that review finds a material problem.
+A settings correction needs only a fresh context with the requested `settings` keys, one focused apply and the affected preview. For example, read `settings: ["styles.background.color"]`, then use the returned project path and generation for one config op. Export once the framing is settled. Check the delivered opening, every cut and zoom, caption position, important button and ending; rerender only when that review finds a material problem.
+
+When a client needs a receipt it can recover after a disconnect, use `screenstudio_editor_snapshot` with `detail: "revision"`, and the needed `settings` keys, then `screenstudio_editor_mutate` with the returned V3 fingerprint and a fresh mutation ID. On timeout, look up that same ID with `screenstudio_editor_receipt` before sending other edits. If the receipt is missing or reports an unknown outcome, inspect the live project and any pending save before deciding what remains.
 
 ## Ops reference
 
@@ -76,6 +78,6 @@ A zoom that overlaps another fails with a clear error: shorten or remove the nei
 
 ## Recovery
 
-`screenstudio_editor_restore` with an apply checkpoint returns the timeline and settings to that point. `screenstudio_editor_history` steps the app's own undo. Both change only the open editor; `screenstudio_editor_save` writes the result to disk. If the project is not open, `screenstudio_editor_open` it; if Screen Studio has no automation connection, ask the person to quit it and use `screenstudio_launch`.
+`screenstudio_editor_restore` accepts a checkpoint only when the apply returned `checkpointRestorable: true` and the live project still matches the post-edit revision. For partial, paced or older batches, inspect live state before making another edit. `screenstudio_editor_history` steps the app's own undo. Both change only the open editor; `screenstudio_editor_save` writes the result to disk. If the project is not open, `screenstudio_editor_open` it; if Screen Studio has no automation connection, ask the person to quit it and use `screenstudio_launch`.
 
 The coverage resource (`screenstudio://coverage`) maps every Screen Studio command to its tool or op.

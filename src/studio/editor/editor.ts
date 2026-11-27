@@ -38,7 +38,7 @@ import type { MutationIntent, MutationReceipt, RendererReceipt } from "./transac
 import { prepareOps, type EditOp } from "./ops.js";
 import { PRELUDE, applyScript, previewSeekScript } from "./page.js";
 import type { SaveOutcome } from "./save.js";
-import { closeSavedScript, closeWithoutSaveScript } from "./save.js";
+import { CANONICAL, closeSavedScript, closeWithoutSaveScript } from "./save.js";
 const j = JSON.stringify;
 
 /** Size of the captured window or display, in the points mask bounds use. */
@@ -49,6 +49,19 @@ async function captureSize(projectPath: string) {
   } catch {
     return { width: 1920, height: 1080 };
   }
+}
+
+export function selectSettings(config: unknown, keys: string[]) {
+  return keys.map((key) => {
+    let value = config;
+    for (const segment of key.split(".")) {
+      value =
+        value && typeof value === "object" && Object.hasOwn(value, segment)
+          ? (value as Record<string, unknown>)[segment]
+          : undefined;
+    }
+    return value === undefined ? { key, found: false } : { key, found: true, value };
+  });
 }
 
 export class Editor {
@@ -97,7 +110,7 @@ export class Editor {
     if (editors.length === 1) return editors[0].projectPath as string;
     if (!editors.length) throw new Error("No project is open in Screen Studio. Open the video to edit.");
     throw new Error(
-      "Choose the Screen Studio editor to edit; several projects are open and none is focused.",
+      "Several Screen Studio editors are open and no single editor is focused. Call screenstudio_editor_list, select the requested project, and retry with its projectPath.",
     );
   }
 
@@ -176,7 +189,7 @@ export class Editor {
     });
   }
 
-  async raw(projectPath: string) {
+  async raw(projectPath: string, includeCheckpointDigest = false) {
     const path = await this.studio.path(projectPath);
     const { serializedProject, ...state } = await this.run<any>(
       `const c = __ss.get(${j(path)}); const serializedProject = c.project.serialize(); const { scenes, config, ...metadata } = __ss.summary(c, serializedProject); return { ...metadata, serializedProject };`,
@@ -194,6 +207,13 @@ export class Editor {
       })),
       config: serializedProject.config,
       editFingerprint: projectEditFingerprint(serializedProject),
+      ...(includeCheckpointDigest
+        ? {
+            checkpointDigest: createHash("sha256")
+              .update(canonicalProjectJSON(editProjectValue(serializedProject)))
+              .digest("hex"),
+          }
+        : {}),
     };
   }
 
@@ -238,19 +258,15 @@ export class Editor {
     return { ...captured, appVersion };
   }
 
-  async snapshot(projectPath: string) {
+  async snapshot(projectPath: string, detail: "revision" | "full" = "full", settings?: string[]) {
     const path = await this.studio.path(projectPath);
     const captured = await this.captureSnapshot(path);
     const { appVersion } = captured;
-    const projection = publicSnapshot(captured.project);
     const revisionBasis = appVersion === APP_BUILD ? "native-edit" : "serialized-content";
     const fingerprint = await (
       revisionBasis === "native-edit" ? keyedEditRevisionFingerprint : keyedRevisionFingerprint
     )(captured.project, await this.studio.statePath("revision-integrity.key"));
-    const legacyExportFence = projection.redactedPaths.length
-      ? { status: "unavailable" as const, reason: "redacted-private-settings" }
-      : { status: "available" as const, editFingerprint: projectEditFingerprint(captured.project) };
-    return {
+    const revision = {
       snapshotVersion: 1,
       appVersion,
       schema: captured.project.version,
@@ -262,9 +278,15 @@ export class Editor {
       unsavedChanges: captured.unsavedChanges,
       revisionFingerprint: fingerprint,
       revisionBasis,
-      legacyExportFence,
-      ...projection,
     };
+    if (detail === "revision" && !settings) return revision;
+    const projection = publicSnapshot(captured.project);
+    if (detail === "revision")
+      return { ...revision, settings: selectSettings(projection.project.config, settings ?? []) };
+    const legacyExportFence = projection.redactedPaths.length
+      ? { status: "unavailable" as const, reason: "redacted-private-settings" }
+      : { status: "available" as const, editFingerprint: projectEditFingerprint(captured.project) };
+    return { ...revision, legacyExportFence, ...projection };
   }
 
   async state(projectPath: string) {
@@ -664,7 +686,7 @@ export class Editor {
     await this.studio.requireVersion();
     return this.locked(path, async () => {
       await this.requireEditable(path);
-      const before = await this.raw(path);
+      const before = await this.raw(path, !show);
       if (options.expectedGeneration !== undefined && options.expectedGeneration !== before.editGeneration)
         throw new Error(
           "The project changed since it was inspected. Read the current editor state before editing.",
@@ -694,7 +716,7 @@ export class Editor {
         }),
         { mode: 0o600, flag: "wx" },
       );
-      let run: { results: any[]; failedAt?: number; error?: string };
+      let run: { results: any[]; failedAt?: number; error?: string; postDigest?: string };
       // Cancelling stops the batch between ops; the checkpoint still undoes what ran.
       const cancel = () => {
         this.run(
@@ -704,29 +726,48 @@ export class Editor {
       options.signal?.addEventListener("abort", cancel, { once: true });
       try {
         run = await this.run(
-          applyScript(path, scene.id, prepared, show, before.editGeneration, false, checkpointId),
+          applyScript(
+            path,
+            scene.id,
+            prepared,
+            show,
+            before.editGeneration,
+            false,
+            checkpointId,
+            before.checkpointDigest,
+          ),
           show ? 600000 : 30000,
         );
       } catch (e) {
         const err = new Error(
-          `${e instanceof Error ? e.message : String(e)} Some ops may have been applied; screenstudio_editor_restore with checkpointId ${checkpointId} puts the editor back.`,
+          `${e instanceof Error ? e.message : String(e)} Some ops may have been applied. Inspect the live editor before sending more edits.`,
         );
         Object.assign(err, { checkpointId });
         throw err;
       } finally {
         options.signal?.removeEventListener("abort", cancel);
       }
+      const checkpointRestorable =
+        !!run.postDigest &&
+        (await writeFile(join(this.studio.stateDir, `editor-${checkpointId}.fence`), run.postDigest, {
+          mode: 0o600,
+          flag: "wx",
+        }).then(
+          () => true,
+          () => false,
+        ));
       if (run.failedAt === undefined) {
         // Saved inside the same lock, so no other call's edit lands between apply and save.
         const saved = options.save ? await this.saveNow(path) : undefined;
-        return { results: run.results, checkpointId, ...saved };
+        return { results: run.results, checkpointId, checkpointRestorable, ...saved };
       }
       return {
         partial: true,
         failedAt: run.failedAt,
-        error: `Op ${run.failedAt} (${ops[run.failedAt]?.op}) failed: ${run.error} The ops before it are applied; screenstudio_editor_restore with checkpointId ${checkpointId} undoes the whole batch.`,
+        error: `Op ${run.failedAt} (${ops[run.failedAt]?.op}) failed: ${run.error} Inspect the live editor before continuing. The checkpoint has no verified post-edit revision.`,
         results: run.results,
         checkpointId,
+        checkpointRestorable,
       };
     });
   }
@@ -737,9 +778,27 @@ export class Editor {
     const saved = JSON.parse(
       await readFile(join(this.studio.stateDir, `editor-${checkpointId}.json`), "utf8"),
     );
+    const expected = await readFile(join(this.studio.stateDir, `editor-${checkpointId}.fence`), "utf8").catch(
+      (error) => {
+        if (error.code !== "ENOENT") throw error;
+        throw new Error(
+          "This checkpoint has no verified post-edit revision. Inspect the live editor before making another change.",
+        );
+      },
+    );
+    if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error("Invalid checkpoint revision.");
     return this.locked(saved.projectPath, async () => {
       await this.run(`
-        const c = __ss.edit(${j(saved.projectPath)});
+        ${CANONICAL}
+        const path = ${j(saved.projectPath)};
+        const c = __ss.edit(path);
+        const generation = c.project.editGeneration;
+        const before = canonical(c.project.serialize());
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(before));
+        const actual = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+        if (actual !== ${j(expected)} || __ss.edit(path) !== c || c.project.editGeneration !== generation ||
+            canonical(c.project.serialize()) !== before)
+          throw new Error('The editor changed since this checkpoint was created. Nothing was restored.');
         const sc = __ss.scene(c, ${j(saved.sceneId)});
         const voiceOvers = ${j(saved.voiceOvers ?? null)};
         if (voiceOvers && typeof sc.voiceOvers.replace !== 'function') {
