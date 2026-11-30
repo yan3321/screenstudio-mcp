@@ -208,7 +208,7 @@ test("a value that was typed in is blurred from the first keystroke", () => {
   assert.equal(other.startMs, 2950);
 });
 
-test("findings become masks that never overlap, without flicker", () => {
+test("findings become masks that never overlap, without flicker, with one bound each", () => {
   const box = (x) => ({ x, y: 0.1, width: 0.1, height: 0.05 });
   const { ops, skipped } = maskOps([
     { startMs: 1000, endMs: 5000, box: box(0.1) },
@@ -221,12 +221,34 @@ test("findings become masks that never overlap, without flicker", () => {
     ops.map((o) => [o.startMs, o.endMs, o.rects.length]),
     [
       [1000, 3000, 1],
-      [3000, 5000, 2],
+      [3000, 5000, 1],
       [5000, 7900, 1],
-      [7900, 9000, 2],
+      [7900, 9000, 1],
     ],
   );
+  // Screen Studio renders only bounds[0], so concurrent findings union into one rect.
+  assert.deepEqual(ops[1].rects, [{ x: 0.1, y: 0.1, width: 0.5, height: 0.05 }]);
+  assert.deepEqual(ops[3].rects, [{ x: 0.5, y: 0.1, width: 0.4, height: 0.05 }]);
   for (const o of ops) assert.equal(o.type, "sensitive-data");
+});
+
+test("findings outside crop.rect01 are ignored instead of shadowing or bloating visible blurs", () => {
+  const crop = { x: 0.0025, y: 0.0817, width: 0.995, height: 0.9101 };
+  const { ops } = maskOps(
+    [
+      // Top browser URL bar above the crop: invisible in the scene.
+      { startMs: 1000, endMs: 5000, box: { x: 0.22, y: 0.045, width: 0.35, height: 0.034 } },
+      // Bottom-left link status bubble straddling the crop's bottom edge.
+      { startMs: 2000, endMs: 3000, box: { x: 0.04, y: 0.97, width: 0.28, height: 0.029 } },
+    ],
+    { crop },
+  );
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].startMs, 2000);
+  assert.equal(ops[0].endMs, 3000);
+  assert.equal(ops[0].rects.length, 1);
+  assert.ok(ops[0].rects[0].y >= crop.y + 0.8);
+  assert.ok(ops[0].rects[0].y + ops[0].rects[0].height <= crop.y + crop.height + 1e-6);
 });
 
 test("time an existing mask holds is left out and reported", () => {

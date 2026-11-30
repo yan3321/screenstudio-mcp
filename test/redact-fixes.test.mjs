@@ -135,7 +135,7 @@ test("an existing blur grows to cover new findings; a highlight or disabled mask
   });
   const update = blur.ops.find((o) => o.op === "updateItem");
   assert.equal(update.id, "m1");
-  assert.equal(update.fields.rects.length, 2);
+  assert.deepEqual(update.fields.rects, [{ x: 0, y: 0, width: 0.6, height: 0.55 }]);
   assert.deepEqual(blur.skipped, []);
   // Already covered: nothing to grow.
   const covered = maskOps(d, {
@@ -163,9 +163,16 @@ test("an existing blur grows to cover new findings; a highlight or disabled mask
     });
     assert.ok(notes.some((n) => /a blur cannot go there until that mask is removed/.test(n)));
   }
-  assert.deepEqual(maskRects([{ x: 144, y: 90, width: 288, height: 45 }], { widthPt: 1440, heightPt: 900 }), [
-    { x: 0.1, y: 0.1, width: 0.2, height: 0.05 },
-  ]);
+  assert.deepEqual(
+    maskRects(
+      [
+        { x: 144, y: 90, width: 288, height: 45 },
+        { x: 500, y: 500, width: 100, height: 20 },
+      ],
+      { widthPt: 1440, heightPt: 900 },
+    ),
+    [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
+  );
   assert.equal(maskRects([{ x: 0.1 }], { widthPt: 1440, heightPt: 900 }), undefined);
 });
 

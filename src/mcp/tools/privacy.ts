@@ -14,6 +14,7 @@ import {
   removeDir,
   scanNotes,
   scanRecording,
+  visibleDetections,
   withPreview,
 } from "../../studio/redact.js";
 
@@ -45,6 +46,8 @@ export function register(server: McpServer, ctx: Context) {
         });
         // Mask items cannot overlap, so time an existing mask holds is left to it.
         const current = await ctx.timeline(a.projectPath).catch(() => null);
+        const crop = current?.project?.config?.crop?.rect01;
+        const detections = visibleDetections(scan.detections, crop);
         const existing = (current?.scene.masks ?? []).map((m: any) => ({
           id: m.id,
           startMs: m.sourceStartMs,
@@ -53,7 +56,7 @@ export function register(server: McpServer, ctx: Context) {
           disabled: !!m.isDisabled,
           rects: maskRects(m.bounds, analysis.capture),
         }));
-        const { ops, skipped } = maskOps(scan.detections, { existing });
+        const { ops, skipped } = maskOps(detections, { existing, crop });
 
         let applied:
           | {
@@ -84,7 +87,7 @@ export function register(server: McpServer, ctx: Context) {
           frames: scan.times.length,
           changes: analysis.screen.changes.length,
           textLines: scan.textLines,
-          detections: scan.detections,
+          detections,
           ops,
           skipped,
           applied: !applied || applied.refused ? "none" : applied.partial ? "partial" : "applied",
@@ -93,7 +96,7 @@ export function register(server: McpServer, ctx: Context) {
           capped: scan.capped,
         });
         const result = {
-          detections: scan.detections,
+          detections,
           ops,
           notes,
           skipped,
@@ -114,18 +117,18 @@ export function register(server: McpServer, ctx: Context) {
               : "Blur masks are live, but their save was not confirmed. Inspect the save observation before exporting or continuing.",
           );
         if (applied?.refused) notes.push(`Mask application was refused before any op: ${applied.error}`);
-        if (!scan.detections.length) return result;
+        if (!detections.length) return result;
 
         // Up to six frames that between them show every finding, each blur filled and each finding ringed and numbered.
         // The masks are already in the editor by now: a preview that fails must not lose that result.
         return await withPreview(result, async () => {
-          const shown = previewFrames(scan.samples, scan.detections, 6);
+          const shown = previewFrames(scan.samples, detections, 6);
           if (!shown.length) return result;
           const out = await studio.statePath(`sensitive-${randomUUID().slice(0, 8)}.png`);
           const frames = shown.map((i) => ({
             file: scan.files[i],
             atMs: scan.times[i],
-            ...previewMarks(scan.times[i], scan.detections, ops, existing),
+            ...previewMarks(scan.times[i], detections, ops, existing),
           }));
           const capture = analysis.capture;
           const sheet = await contactSheet(frames, out, {
@@ -133,7 +136,7 @@ export function register(server: McpServer, ctx: Context) {
             frameRatio: capture?.widthPt && capture.heightPt ? capture.widthPt / capture.heightPt : undefined,
           });
           const times = shown.map((i) => scan.times[i]);
-          const unseen = scan.detections.filter(
+          const unseen = detections.filter(
             (d) => !times.some((t) => d.firstSeenMs <= t && t <= d.lastSeenMs),
           ).length;
           const unknown = Math.max(0, ...frames.map((f) => f.unknown));

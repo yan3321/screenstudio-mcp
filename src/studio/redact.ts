@@ -528,18 +528,38 @@ const contains = (outer: Rect, r: Rect) =>
   outer.x + outer.width >= r.x + r.width - 1e-4 &&
   outer.y + outer.height >= r.y + r.height - 1e-4;
 
+export function clipToCrop(r: Rect, crop?: Rect): Rect | null {
+  if (!crop || !(crop.width > 0) || !(crop.height > 0)) return r;
+  const x = Math.max(r.x, crop.x);
+  const y = Math.max(r.y, crop.y);
+  const right = Math.min(r.x + r.width, crop.x + crop.width);
+  const bottom = Math.min(r.y + r.height, crop.y + crop.height);
+  return right - x > 1e-4 && bottom - y > 1e-4 ? { x, y, width: right - x, height: bottom - y } : null;
+}
+
+export function visibleDetections<T extends { box: Rect }>(detections: T[], crop?: Rect): T[] {
+  return detections.flatMap((d) => {
+    const box = clipToCrop(d.box, crop);
+    return box ? [{ ...d, box }] : [];
+  });
+}
+
 /**
- * Lays detections onto Screen Studio's mask track, where items cannot overlap:
- * each stretch with the same set of findings becomes one mask with a rect per
- * finding (at most 10), stretches shorter than `minMs` fold into a neighbour so
- * the blur does not flicker. Where an enabled sensitive-data mask already sits,
- * its boxes grow to cover the new findings (an updateItem op). Where a highlight
- * or a disabled mask sits, nothing can blur there: that time is reported.
+ * Lays detections onto Screen Studio's mask track, where items cannot overlap
+ * and each item renders only `bounds[0]` (`firstBound`): each stretch with the
+ * same set of findings becomes one mask with one unioned rect by default, and
+ * stretches shorter than `minMs` fold into a neighbour so the blur does not
+ * flicker. Findings outside `crop` (`crop.rect01`) are clipped out before
+ * planning. Where an enabled sensitive-data mask already sits, its box grows
+ * to cover the new findings (an updateItem op). Where a highlight or disabled
+ * mask sits, nothing can blur there: that time is reported.
  */
 export function maskOps(
-  detections: Pick<Detection, "startMs" | "endMs" | "box">[],
-  options: { existing?: ExistingMask[]; minMs?: number; maxRects?: number } = {},
+  rawDetections: Pick<Detection, "startMs" | "endMs" | "box">[],
+  options: { existing?: ExistingMask[]; minMs?: number; maxRects?: number; crop?: Rect } = {},
 ) {
+  const detections = visibleDetections(rawDetections, options.crop);
+  const maxRects = options.maxRects ?? 1;
   const minMs = options.minMs ?? 400;
   const cuts = [...new Set(detections.flatMap((d) => [d.startMs, d.endMs]))].sort((a, b) => a - b);
   type Segment = Span & { ids: Set<number> };
@@ -598,7 +618,7 @@ export function maskOps(
         if (missing.length) grow.set(e, [...(grow.get(e) ?? e.rects), ...missing]);
       } else skipped.push(overlap);
     }
-    const rects = reduceRects(boxes, options.maxRects ?? 10).map(clampRect);
+    const rects = reduceRects(boxes, maxRects).map(clampRect);
     for (const piece of subtractSpans([s], existing, 1))
       ops.push({
         op: "addMask",
@@ -613,18 +633,18 @@ export function maskOps(
       op: "updateItem",
       track: "masks",
       id: e.id!,
-      fields: { rects: reduceRects(rects, options.maxRects ?? 10).map(clampRect) },
+      fields: { rects: reduceRects(rects, maxRects).map(clampRect) },
     });
   return { ops, skipped };
 }
 
-/** Rects of an existing mask as 0-1 of the capture, from its bounds in capture points. */
+/** Active rect of an existing mask (`bounds[0]`, the only bound Screen Studio renders) as 0-1 of the capture. */
 export function maskRects(
   bounds: unknown,
   capture?: { widthPt: number; heightPt: number },
 ): Rect[] | undefined {
   if (!Array.isArray(bounds) || !bounds.length || !capture?.widthPt || !capture?.heightPt) return undefined;
-  const rects = bounds.map((b: any) =>
+  const rects = bounds.slice(0, 1).map((b: any) =>
     [b?.x, b?.y, b?.width, b?.height].every((v) => typeof v === "number" && Number.isFinite(v))
       ? clampRect({
           x: b.x / capture.widthPt,
