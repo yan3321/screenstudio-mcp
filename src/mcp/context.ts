@@ -3,6 +3,7 @@
 import { Studio } from "../studio/service.js";
 import { Desktop } from "../studio/desktop.js";
 import { Editor } from "../studio/editor/editor.js";
+import { quitBlocker } from "../studio/release.js";
 import { analyzeRecording, type Analysis } from "../studio/recording.js";
 import { fillers, phrases, sentences, spokenWords } from "../studio/transcript.js";
 import { checkPacing } from "../studio/pacing.js";
@@ -15,6 +16,28 @@ export class Context {
   readonly studio = new Studio();
   readonly desktop = new Desktop();
   readonly editor = new Editor(this.studio, this.desktop);
+
+  /**
+   * Quits Screen Studio when this server launched it and nothing in it is still in use, so a finished session
+   * leaves no app or recording toolbar behind. SCREENSTUDIO_KEEP_OPEN=1 keeps it open.
+   */
+  async releaseApp(): Promise<string> {
+    if (process.env.SCREENSTUDIO_KEEP_OPEN === "1") return "kept open: SCREENSTUDIO_KEEP_OPEN=1";
+    if (!(await this.studio.runningLaunchedApp()))
+      return "kept open: this server did not launch the running app";
+    const [recording, exports, editors] = await Promise.all([
+      this.studio.state(),
+      this.studio.exportsInProgress(),
+      this.editor.list(),
+    ]);
+    const unsavedProjects = editors
+      .filter((e: { dirty: boolean }) => e.dirty)
+      .map((e: { name: string }) => e.name);
+    const blocker = quitBlocker({ recording, exports, unsavedProjects });
+    if (blocker) return `kept open: ${blocker}`;
+    await this.studio.quitWithoutWaiting();
+    return "quit";
+  }
   private analyses = new Map<string, Analysis>();
   private levels = new Map<string, Level[]>();
 

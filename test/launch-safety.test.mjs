@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { desktopAction, systemShortcut } from "../dist/studio/desktop.js";
 import { isAppPage } from "../dist/cdp/page-finder.js";
 import { mainProcess } from "../dist/studio/service.js";
+import { quitBlocker } from "../dist/studio/release.js";
 import { codexBlock, withoutTable } from "../dist/cli/codex.js";
 import { previewStorage } from "../dist/studio/storage.js";
 
@@ -116,4 +117,12 @@ test("only old generated previews are eligible for pruning", async () => {
       .filter((name) => !name.startsWith("window-"))
       .sort(),
   );
+});
+
+test("a server's own app quits on exit only when nothing in it is still in use", () => {
+  const idle = { recording: null, exports: 0, unsavedProjects: [] };
+  assert.equal(quitBlocker(idle), null);
+  assert.match(quitBlocker({ ...idle, recording: { path: "/tmp/r" } }), /recording/);
+  assert.match(quitBlocker({ ...idle, exports: 1 }), /export/);
+  assert.match(quitBlocker({ ...idle, unsavedProjects: ["Demo"] }), /unsaved edits in Demo/);
 });

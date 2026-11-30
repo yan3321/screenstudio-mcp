@@ -26,7 +26,7 @@ const server = new McpServer(
   {
     instructions: [
       "Record and edit in the real Screen Studio app. Follow the person's direction; recipes are optional.",
-      "Start edits with screenstudio_edit_context and use the current window. Copy only when asked; open only when the requested project is not open. Preserve manual adjustments and refresh state after they change. Apply directly by default; show:true demonstrates each step. Use undo/checkpoints, never quit the app or rewrite project files to edit.",
+      "Start edits with screenstudio_edit_context and use the current window. Copy only when asked; open only when the requested project is not open. Preserve manual adjustments and refresh state after they change. Apply directly by default; show:true demonstrates each step. Use undo/checkpoints, never quit the app or rewrite project files to edit; when the whole job is done and saved, call screenstudio_quit.",
       "Read craft and pacing before styling; narration before adding a voice. Analyze speech and actions, inspect source frames, plan the edit, apply one batch, then inspect the affected previews. Never speed up speech or clicks the viewer needs to follow.",
       "Record with screenstudio_desktop_perform and holds between beats. Resources and skills contain the full recording, editing and delivery workflow.",
       "Before finishing, render and inspect the delivered key frames, captions, controls and pacing; listen to the audio. Before publishing, scan and blur private text.",
@@ -59,5 +59,19 @@ for (const tools of [
   tools.register(server, ctx);
 resources.register(server);
 prompts.register(server);
+
+let exiting = false;
+async function exit() {
+  if (exiting) return;
+  exiting = true;
+  const outcome = await Promise.race([
+    ctx.releaseApp().catch((e) => `kept open: ${e instanceof Error ? e.message : e}`),
+    new Promise<string>((r) => setTimeout(() => r("kept open: the checks took too long"), 8000)),
+  ]);
+  console.error(`screenstudio-mcp: Screen Studio ${outcome}`);
+  process.exit(0);
+}
+process.stdin.on("end", exit);
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, exit);
 
 await server.connect(new StdioServerTransport());

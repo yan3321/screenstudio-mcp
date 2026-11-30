@@ -159,6 +159,7 @@ Use `npx screenstudio-mcp install --target agy` to also install the skill. Start
 | `SCREENSTUDIO_APP_PATH` | Path to Screen Studio, if it is not in Applications. |
 | `SCREENSTUDIO_PORT` | A fixed automation port (1024 to 65535) instead of a free one. |
 | `SCREENSTUDIO_STATE_DIR` | Where checkpoints, caches, brand kits and your `preferences.md` live. Default `~/.screenstudio-mcp`. |
+| `SCREENSTUDIO_KEEP_OPEN` | `1` keeps Screen Studio open when a server that launched it exits. By default that server quits the app, unless a recording, an export it started or unsaved edits are still open. |
 | `SCREENSTUDIO_ALLOW_UNTESTED` | `1` allows recording and editing on a Screen Studio 4.x build other than 4.1.0 (build 5005), older or newer. |
 | `SCREENSTUDIO_ALLOW_APPS` | Comma-separated bundle ids of extra apps the agent may click and type in. Terminals, password managers and System Settings are skipped unless listed here. |
 | `SCREENSTUDIO_FFMPEG`, `SCREENSTUDIO_FFPROBE`, `SCREENSTUDIO_EDGE_TTS` | Paths to those tools, if they are not found automatically. |

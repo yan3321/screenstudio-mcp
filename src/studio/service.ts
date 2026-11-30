@@ -332,6 +332,8 @@ export class Studio {
   private tail: Promise<unknown> = Promise.resolve();
   private projectLocks = new Map<string, Promise<unknown>>();
   private runningAppPath: string | null = null;
+  /** The automation port of the app this server launched; the only app it ever quits on its own. */
+  private launchedPort: number | null = null;
   private jobs = new Map<string, ExportJob>();
   /** The running app's main process, if any. */
   private async running() {
@@ -492,7 +494,9 @@ export class Studio {
     for (let i = 0; i < 60; i++) {
       await new Promise((r) => setTimeout(r, 250));
       try {
-        return { version: await this.requireVersion("read"), connected: true, port };
+        const connected = { version: await this.requireVersion("read"), connected: true, port };
+        this.launchedPort = port;
+        return connected;
       } catch (e) {
         if (String(e).includes("Unsupported")) throw e;
         cause = e;
@@ -520,6 +524,24 @@ export class Studio {
       await new Promise((r) => setTimeout(r, 250));
     }
     return { quit: false, note: "Screen Studio is still open; it may be asking about unsaved changes." };
+  }
+  /** True while the running app is the one this server launched (not one the person started or restarted). */
+  async runningLaunchedApp() {
+    return this.launchedPort !== null && (await this.running())?.port === this.launchedPort;
+  }
+  /** How many exports this server's sessions started are still starting or rendering in the app. */
+  async exportsInProgress() {
+    return withSession(await this.port(), (c) =>
+      c.evaluate<number>(
+        `return Object.values(window.__screenstudioMcpJobs??{}).filter(j=>j.status==='starting'||j.status==='rendering').length;`,
+      ),
+    );
+  }
+  /** Sends Cmd+Q without waiting for the app to finish closing, for a server that is exiting. */
+  async quitWithoutWaiting() {
+    await exec("/usr/bin/osascript", ["-e", 'tell application id "com.timpler.screenstudio" to quit'], {
+      timeout: 5000,
+    });
   }
   private async distModuleUrl(chunk: string) {
     await this.running();
