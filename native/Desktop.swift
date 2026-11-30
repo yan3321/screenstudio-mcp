@@ -404,18 +404,7 @@ struct TargetWindow {
   func setFrame(_ frame: CGRect) throws -> [String: Any] {
     try requireTrust()
     guard layer == 0 else { throw DesktopError("Only standard on-screen windows can be framed") }
-    var raw: CFTypeRef?
-    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
-    let candidates = (raw as? [AXUIElement] ?? []).filter { window in
-      guard matches(window) else { return false }
-      var subrole: CFTypeRef?
-      AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole)
-      guard subrole as? String == kAXStandardWindowSubrole else { return false }
-      var axTitle: CFTypeRef?
-      AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &axTitle)
-      let reportedTitle = axTitle as? String ?? ""
-      return title.isEmpty || reportedTitle.isEmpty || title == reportedTitle
-    }
+    let candidates = targetCandidates()
     guard candidates.count == 1, let window = candidates.first else {
       throw DesktopError("Cannot uniquely match the target window for framing")
     }
@@ -451,11 +440,26 @@ struct TargetWindow {
     return result
   }
 
+  // A browser can restore a window at the target's exact bounds (after a crash or a forced quit): its title tells them apart.
+  func targetCandidates() -> [AXUIElement] {
+    var raw: CFTypeRef?
+    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+    return (raw as? [AXUIElement] ?? []).filter { window in
+      guard matches(window) else { return false }
+      var subrole: CFTypeRef?
+      AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subrole)
+      guard subrole as? String == kAXStandardWindowSubrole else { return false }
+      var axTitle: CFTypeRef?
+      AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &axTitle)
+      let reportedTitle = axTitle as? String ?? ""
+      // Accessibility adds the browser's name ("Zen demo take - Microsoft Edge") to the window list's title.
+      return title.isEmpty || reportedTitle.isEmpty || reportedTitle == title || reportedTitle.hasPrefix(title + " - ")
+    }
+  }
+
   func focus() throws -> [String: Any] {
     try requireTrust()
-    var value: CFTypeRef?
-    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
-    let candidates = (value as? [AXUIElement] ?? []).filter(matches)
+    let candidates = targetCandidates()
     guard candidates.count == 1 else {
       throw DesktopError("Cannot uniquely match the target window for focus")
     }
