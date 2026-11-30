@@ -236,8 +236,8 @@ test("findings outside crop.rect01 are ignored instead of shadowing or bloating 
   const crop = { x: 0.0025, y: 0.0817, width: 0.995, height: 0.9101 };
   const { ops } = maskOps(
     [
-      // Top browser URL bar above the crop: invisible in the scene.
-      { startMs: 1000, endMs: 5000, box: { x: 0.22, y: 0.045, width: 0.35, height: 0.034 } },
+      // Top browser URL bar above the crop, including one whose blur padding grazes crop.y by 0.2pt.
+      { startMs: 1000, endMs: 5000, box: { x: 0.22, y: 0.045, width: 0.35, height: 0.0369 } },
       // Bottom-left link status bubble straddling the crop's bottom edge.
       { startMs: 2000, endMs: 3000, box: { x: 0.04, y: 0.97, width: 0.28, height: 0.029 } },
     ],

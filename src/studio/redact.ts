@@ -534,7 +534,11 @@ export function clipToCrop(r: Rect, crop?: Rect): Rect | null {
   const y = Math.max(r.y, crop.y);
   const right = Math.min(r.x + r.width, crop.x + crop.width);
   const bottom = Math.min(r.y + r.height, crop.y + crop.height);
-  return right - x > 1e-4 && bottom - y > 1e-4 ? { x, y, width: right - x, height: bottom - y } : null;
+  const width = right - x;
+  const height = bottom - y;
+  if (width <= 1e-4 || height <= 1e-4) return null;
+  if (width < Math.min(0.004, r.width * 0.35) || height < Math.min(0.004, r.height * 0.35)) return null;
+  return { x, y, width, height };
 }
 
 export function visibleDetections<T extends { box: Rect }>(detections: T[], crop?: Rect): T[] {
