@@ -720,20 +720,27 @@ export async function recognizeText(pngs: string[]): Promise<OcrLine[][]> {
     throw new Error("Build the native helper with npm run build:native to read text in frames.");
   });
   const out: OcrLine[][] = pngs.map(() => []);
+  const read = (files: string[], first: number) =>
+    exec(helper, ["ocr", ...files], {
+      timeout: 60000 + files.length * 10000,
+      maxBuffer: 64 * 1024 * 1024,
+    }).then(({ stdout }) => {
+      for (const line of stdout.split("\n")) {
+        if (!line.trim()) continue;
+        const { image, ...rest } = JSON.parse(line);
+        out[first + image]?.push(rest);
+      }
+    });
   for (let i = 0; i < pngs.length; i += 20) {
     const batch = pngs.slice(i, i + 20);
-    // The first call loads Vision's models, which can take most of a minute.
-    const { stdout } = await exec(helper, ["ocr", ...batch], {
-      timeout: 60000 + batch.length * 10000,
-      maxBuffer: 64 * 1024 * 1024,
-    }).catch((e: any) => {
-      throw new Error(`Text recognition failed: ${String(e?.stderr ?? e?.message ?? e).trim()}`);
+    // The first call loads Vision's models, which can take most of a minute. Under memory pressure Vision can
+    // fail a frame in a batch (CRImageReaderError) that it reads alone, so a failed batch is read one frame at a time.
+    await read(batch, i).catch(async () => {
+      for (const [j, png] of batch.entries())
+        await read([png], i + j).catch((e: any) => {
+          throw new Error(`Text recognition failed: ${String(e?.stderr ?? e?.message ?? e).trim()}`);
+        });
     });
-    for (const line of stdout.split("\n")) {
-      if (!line.trim()) continue;
-      const { image, ...rest } = JSON.parse(line);
-      out[i + image]?.push(rest);
-    }
   }
   return out;
 }
