@@ -725,11 +725,12 @@ export async function recognizeText(pngs: string[]): Promise<OcrLine[][]> {
       timeout: 60000 + files.length * 10000,
       maxBuffer: 64 * 1024 * 1024,
     }).then(({ stdout }) => {
-      for (const line of stdout.split("\n")) {
-        if (!line.trim()) continue;
-        const { image, ...rest } = JSON.parse(line);
-        out[first + image]?.push(rest);
-      }
+      // Parsed whole before any of it is kept, so a batch that fails partway leaves nothing for its retry to repeat.
+      const rows = stdout
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line));
+      for (const { image, ...rest } of rows) out[first + image]?.push(rest);
     });
   for (let i = 0; i < pngs.length; i += 20) {
     const batch = pngs.slice(i, i + 20);
@@ -738,7 +739,7 @@ export async function recognizeText(pngs: string[]): Promise<OcrLine[][]> {
     await read(batch, i).catch(async () => {
       for (const [j, png] of batch.entries())
         await read([png], i + j).catch((e: any) => {
-          throw new Error(`Text recognition failed: ${String(e?.stderr ?? e?.message ?? e).trim()}`);
+          throw new Error(`Text recognition failed: ${String(e?.stderr || e?.message || e).trim()}`);
         });
     });
   }
